@@ -546,9 +546,9 @@ Debes responder estrictamente con un objeto JSON con la siguiente estructura exa
 {
   "score": 0-100 (un entero de calificación según la calidad del procedimiento y resultado),
   "status": "correct" (si está excelente), "partial" (si tiene errores menores o incompleto), "incorrect" (si el razonamiento está mal),
-  "feedback": "Resumen técnico ultra-corto (2 a 3 oraciones como máximo) de qué está bien y qué está mal, sin rodeos.",
-  "stepByStepCorrection": "Explicación paso a paso compacta y directa enfocada solo en los errores cometidos, mostrando la corrección técnica. Usa exclusivamente LaTeX rodeado de $ o $$ para fórmulas matemáticas y evita repeticiones redundantes.",
-  "theoreticalConcepts": "1 o 2 oraciones ultra-cortas del concepto clave para reforzar el aprendizaje."
+  "feedback": "Resumen técnico ultra-corto (2 a 3 oraciones como máximo) de qué está bien y qué está mal, sin rodeos. Absolutamente cualquier símbolo matemático, variable o expresión (como x, pi, etc.) DEBE estar estrictamente rodeado por $ o $$.",
+  "stepByStepCorrection": "Explicación paso a paso compacta y directa enfocada solo en los errores cometidos, mostrando la corrección técnica. TODO símbolo matemático, variable, ecuación, número aislado dentro de una expresión o comando LaTeX (como \\sqrt, \\approx, \\ge, x, 0) DEBE estar estrictamente rodeado por $ (para inline) o $$ (para display). Jamás escribas LaTeX o variables matemáticas sueltas en texto plano sin delimitar.",
+  "theoreticalConcepts": "1 o 2 oraciones ultra-cortas del concepto clave para reforzar el aprendizaje. Si incluye fórmulas, variables o términos matemáticos, deben estar estrictamente delimitados por $."
 }`;
 
     const promptParts = [

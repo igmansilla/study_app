@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { InlineMath, BlockMath } from 'react-katex';
+import ReactMarkdown from 'react-markdown';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
 import { 
   Play, 
   Pause, 
@@ -25,45 +27,115 @@ import {
 
 const API_BASE = 'http://localhost:3001/api';
 
-// Helper para parsear texto mixto con LaTeX ($...$ y $$...$$)
-const renderLatexText = (text) => {
+// Preprocesar texto para normalizar unicode y auto-envolver comandos LaTeX huérfanos
+const preprocessLatex = (text) => {
   if (!text) return '';
   
-  // Unificar delimitadores \( \) a $ y \[ \] a $$ para parsear correctamente
-  const cleanContent = text
-    .replace(/\\\(|\\\)/g, '$')
-    .replace(/\\\[|\\\]/g, '$$');
+  // Normalizar caracteres unicode problemáticos
+  let normalized = text
+    .replace(/[∣❘❙❚]/g, '|')   // Barras de valor absoluto unicode → estándar
+    .replace(/[−–—]/g, '-');    // Menos unicode y guiones en/em → guion estándar
 
-  // Dividir por display math $$
-  const displayParts = cleanContent.split(/\$\$(.*?)\$\$/g);
+  // Unificar delimitadores \( \) → $ y \[ \] → $$
+  normalized = normalized
+    .replace(/\\\(/g, '$')
+    .replace(/\\\)/g, '$')
+    .replace(/\\\[/g, '$$')
+    .replace(/\\\]/g, '$$');
+
+  // Auto-envolver comandos LaTeX huérfanos (sin delimitadores $)
+  // Detecta secuencias como \sqrt{5}, \pi, \approx que no están dentro de $ ... $
+  const segments = [];
+  let lastIdx = 0;
+  const dollarRegex = /\$\$[\s\S]*?\$\$|\$[^$]*?\$/g;
+  let dollarMatch;
+  const protectedRanges = [];
   
-  return displayParts.map((part, index) => {
-    // Si es impar, es display math
-    if (index % 2 === 1) {
-      try {
-        return (
-          <div key={`bm-${index}`} className="katex-display">
-            <BlockMath math={part} />
-          </div>
-        );
-      } catch (e) {
-        return <code key={`bm-err-${index}`} className="font-mono text-xs">{part}</code>;
+  while ((dollarMatch = dollarRegex.exec(normalized)) !== null) {
+    protectedRanges.push({ start: dollarMatch.index, end: dollarMatch.index + dollarMatch[0].length });
+  }
+  
+  const isProtected = (idx) => protectedRanges.some(r => idx >= r.start && idx < r.end);
+  
+  // Buscar comandos LaTeX huérfanos y envolverlos
+  const cmdRegex = /\\[a-zA-Z]+/g;
+  let cmdMatch;
+  const orphanRanges = [];
+  
+  while ((cmdMatch = cmdRegex.exec(normalized)) !== null) {
+    if (isProtected(cmdMatch.index)) continue;
+    if (orphanRanges.some(r => cmdMatch.index >= r.start && cmdMatch.index < r.end)) continue;
+    
+    let start = cmdMatch.index;
+    let end = cmdMatch.index + cmdMatch[0].length;
+    
+    const isMathChar = (ch) => /[0-9+*/=<>~≈≠≤≥|()\[\]{}^_.,!%&-]/.test(ch);
+    
+    // Expandir izquierda
+    while (start > 0 && !isProtected(start - 1)) {
+      const ch = normalized[start - 1];
+      if (isMathChar(ch)) { start--; }
+      else if (/^[a-zA-Z]$/.test(ch)) {
+        // solo si antes hay un operador
+        if (start - 2 >= 0 && isMathChar(normalized[start - 2])) { start--; }
+        else break;
       }
+      else break;
     }
     
-    // Si es par, dividir por inline math $
-    const inlineParts = part.split(/\$(.*?)\$/g);
-    return inlineParts.map((subPart, subIndex) => {
-      if (subIndex % 2 === 1) {
-        try {
-          return <InlineMath key={`im-${index}-${subIndex}`} math={subPart} />;
-        } catch (e) {
-          return <code key={`im-err-${index}-${subIndex}`} className="font-mono text-xs">{subPart}</code>;
-        }
+    // Expandir derecha
+    while (end < normalized.length && !isProtected(end)) {
+      const ch = normalized[end];
+      if (isMathChar(ch) || ch === '\\') { end++; }
+      else if (/^[a-zA-Z]$/.test(ch)) {
+        if (end + 1 < normalized.length && (isMathChar(normalized[end + 1]) || normalized[end + 1] === '\\')) { end++; }
+        else if (end + 1 >= normalized.length) { end++; }
+        else break;
       }
-      return <span key={`txt-${index}-${subIndex}`}>{subPart}</span>;
-    });
-  });
+      else break;
+    }
+    
+    // Verificar que no esté adyacente a un $
+    const charBefore = start > 0 ? normalized[start - 1] : '';
+    const charAfter = end < normalized.length ? normalized[end] : '';
+    if (charBefore === '$' || charAfter === '$') continue;
+    
+    orphanRanges.push({ start, end });
+  }
+  
+  // Reconstruir insertando delimitadores $
+  if (orphanRanges.length > 0) {
+    orphanRanges.sort((a, b) => a.start - b.start);
+    let result = '';
+    let pos = 0;
+    for (const range of orphanRanges) {
+      result += normalized.slice(pos, range.start);
+      result += '$' + normalized.slice(range.start, range.end).trim() + '$';
+      pos = range.end;
+    }
+    result += normalized.slice(pos);
+    normalized = result;
+  }
+  
+  return normalized;
+};
+
+// Componente principal de renderizado de LaTeX usando react-markdown + remark-math + rehype-katex
+const renderLatexText = (text) => {
+  if (!text) return '';
+  const processed = preprocessLatex(text);
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkMath]}
+      rehypePlugins={[rehypeKatex]}
+      components={{
+        // Evitar que react-markdown envuelva todo en <p> cuando es inline
+        p: ({ children }) => <span className="latex-paragraph">{children}</span>,
+      }}
+    >
+      {processed}
+    </ReactMarkdown>
+  );
 };
 
 export default function App() {
@@ -904,7 +976,7 @@ export default function App() {
                     <div className="correction-section">
                       <div className="correction-section-title">Comentarios del Profesor IA</div>
                       <div className="correction-section-content bg-var(--bg-primary) p-4 border border-var(--border-color)">
-                        {verificationResult.feedback}
+                        {renderLatexText(verificationResult.feedback)}
                       </div>
                     </div>
 
@@ -1012,7 +1084,7 @@ export default function App() {
                     <div className="correction-section">
                       <div className="correction-section-title">Tu Respuesta Enviada</div>
                       <div className="correction-section-content font-mono bg-var(--bg-primary) p-4 border border-var(--border-color) whitespace-pre-wrap">
-                        {selectedHistoryDetail.userResolution || '(Solo imagen adjunta)'}
+                        {selectedHistoryDetail.userResolution ? renderLatexText(selectedHistoryDetail.userResolution) : '(Solo imagen adjunta)'}
                       </div>
                     </div>
 
@@ -1033,7 +1105,7 @@ export default function App() {
                     <div className="correction-section">
                       <div className="correction-section-title">Retroalimentación</div>
                       <div className="correction-section-content bg-var(--bg-primary) p-4 border border-var(--border-color)">
-                        {selectedHistoryDetail.feedback}
+                        {renderLatexText(selectedHistoryDetail.feedback)}
                       </div>
                     </div>
 

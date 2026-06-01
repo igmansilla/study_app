@@ -1,4 +1,5 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import 'katex/dist/katex.min.css';
 
 :root {
   --bg-primary: #0e0f12;
@@ -71,6 +72,9 @@ button, input, textarea, select {
 /* Clases Útiles Generales */
 .font-mono {
   font-family: var(--font-mono);
+}
+.whitespace-pre-wrap {
+  white-space: pre-wrap;
 }
 
 /* Badges Chatos y Sobrios */
@@ -493,6 +497,7 @@ button, input, textarea, select {
   font-size: 15px;
   line-height: 1.6;
   color: var(--text-primary);
+  white-space: pre-wrap;
 }
 
 .solve-box {
@@ -595,6 +600,7 @@ button, input, textarea, select {
   font-size: 13.5px;
   line-height: 1.5;
   color: var(--text-primary);
+  white-space: pre-wrap;
 }
 
 /* Secciones de Explicación y Pistas */
@@ -661,6 +667,28 @@ button, input, textarea, select {
 /* Evitar el error de doble renderizado de KaTeX (MathML vs HTML) */
 .katex-mathml {
   display: none !important;
+}
+
+/* Estilos para react-markdown dentro de renderLatexText */
+.latex-paragraph {
+  display: inline;
+}
+
+.exercise-statement .latex-paragraph,
+.correction-section-content .latex-paragraph {
+  display: block;
+}
+
+/* Listas numeradas generadas por react-markdown */
+.exercise-statement ol,
+.correction-section-content ol {
+  padding-left: 1.5em;
+  margin: 0.5em 0;
+}
+
+.exercise-statement li,
+.correction-section-content li {
+  margin-bottom: 0.25em;
 }
 
 /* Grilla de Resolución en Dos Columnas (Resolución vs Subida de Foto) */
