@@ -510,6 +510,157 @@ app.post('/api/history/entry', (req, res) => {
   }
 });
 
+// --- UTILERÍAS DE IA ---
+
+// Función auxiliar para reintentar llamadas a la API de Gemini en caso de fallos de red temporales
+async function generateContentWithRetry(genAI, promptParts, preferredModel = 'gemini-3.5-flash', retries = 2, initialDelay = 1500) {
+  // Cadena de modelos alternativos en caso de sobrecarga (503), fin de ciclo de vida (404/400) o problemas del servicio
+  // Siempre prioriza el último modelo que es gemini-3.5-flash
+  const modelChain = [
+    preferredModel,
+    'gemini-3.5-flash',
+    'gemini-1.5-flash',
+    'gemini-2.5-flash',
+    'gemini-2.5-pro',
+    'gemini-1.5-pro'
+  ];
+
+  // Eliminar duplicados manteniendo el orden
+  const uniqueModels = [...new Set(modelChain)];
+  
+  let lastError = null;
+
+  for (const modelName of uniqueModels) {
+    console.log('[Gemini AI] Intentando usar modelo: ' + modelName);
+    
+    const model = genAI.getGenerativeModel({ 
+      model: modelName,
+      generationConfig: { responseMimeType: "application/json" }
+    });
+
+    let delay = initialDelay;
+    for (let i = 0; i < retries; i++) {
+      try {
+        return await model.generateContent(promptParts);
+      } catch (error) {
+        lastError = error;
+        const errorMessage = error.message || '';
+        const errorMessageLower = errorMessage.toLowerCase();
+        
+        // Si el modelo no existe o no está soportado (404 / 400), o si está saturado permanentemente,
+        // no tiene sentido reintentar en este mismo modelo; pasamos al siguiente de inmediato.
+        const isUnsupportedModel = 
+          errorMessageLower.includes('not found') || 
+          errorMessageLower.includes('not supported') ||
+          errorMessageLower.includes('not_found') ||
+          errorMessageLower.includes('unsupported') ||
+          errorMessageLower.includes('404') ||
+          (errorMessageLower.includes('model') && errorMessageLower.includes('is not'));
+
+        if (isUnsupportedModel) {
+          console.warn('[Gemini AI] Modelo ' + modelName + ' no disponible/soportado. Probando siguiente modelo de respaldo...');
+          break; // Rompe el bucle de reintentos para este modelo y pasa al siguiente modelo
+        }
+
+        const isNetworkOrTransient = 
+          errorMessageLower.includes('fetch failed') ||
+          errorMessageLower.includes('und_err_connect') ||
+          errorMessageLower.includes('timeout') ||
+          errorMessageLower.includes('503') ||
+          errorMessageLower.includes('504') ||
+          errorMessageLower.includes('429') ||
+          errorMessageLower.includes('service unavailable') ||
+          errorMessageLower.includes('busy') ||
+          errorMessageLower.includes('overloaded') ||
+          errorMessageLower.includes('high demand') ||
+          error.status === 503 ||
+          error.status === 429 ||
+          error.code === 'ETIMEDOUT' ||
+          error.code === 'ENOTFOUND' ||
+          error.code === 'ECONNREFUSED';
+
+        if (isNetworkOrTransient) {
+          if (i < retries - 1) {
+            console.warn('[Gemini AI] Fallo temporal con ' + modelName + ' (intento ' + (i + 1) + '/' + retries + '). Reintentando en ' + delay + 'ms... Detalle: ' + errorMessage);
+            await new Promise(resolve => setTimeout(resolve, delay));
+            delay *= 2;
+            continue;
+          } else {
+            console.warn('[Gemini AI] Fallaron todos los reintentos para ' + modelName + '. Probando siguiente modelo de respaldo...');
+          }
+        } else {
+          // Si es otro tipo de error (ej: prompt inválido o API key incorrecta), lo lanzamos inmediatamente
+          throw error;
+        }
+      }
+    }
+  }
+
+  // Si recorrió todos los modelos y ninguno funcionó
+  throw lastError || new Error('No se pudo conectar con ningún modelo de Gemini AI.');
+}
+
+// Función auxiliar para extraer el primer objeto JSON válido ignorando texto basura o llaves duplicadas al final
+function extractJsonObject(str) {
+  const firstBrace = str.indexOf('{');
+  if (firstBrace === -1) return str;
+  
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  
+  for (let i = firstBrace; i < str.length; i++) {
+    const char = str[i];
+    
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    
+    if (char === '\\') {
+      escape = true;
+      continue;
+    }
+    
+    if (char === '"') {
+      inString = !inString;
+      continue;
+    }
+    
+    if (!inString) {
+      if (char === '{') {
+        depth++;
+      } else if (char === '}') {
+        depth--;
+        if (depth === 0) {
+          return str.substring(firstBrace, i + 1);
+        }
+      }
+    }
+  }
+  
+  return str;
+}
+
+// Función auxiliar para parsear JSON de forma extremadamente robusta
+// corrigiendo secuencias de escape de LaTeX inválidas generadas por la IA
+function safeParseJson(rawText) {
+  let cleanText = rawText.replace(/```json|```/g, '').trim();
+  cleanText = extractJsonObject(cleanText);
+
+  try {
+    return JSON.parse(cleanText);
+  } catch (e) {
+    try {
+      const sanitized = cleanText.replace(/\\(?!["\\\/]|u[0-9a-fA-F]{4}|n(?![a-zA-Z]))/g, '\\\\');
+      return JSON.parse(sanitized);
+    } catch (e2) {
+      console.error("[JSON Parse Error] Fallaron todos los intentos de sanitización. Original:", rawText);
+      throw e2;
+    }
+  }
+}
+
 // 5. Verificar resolución del usuario con Gemini AI (Multimodal)
 app.post('/api/verify', upload.single('image'), async (req, res) => {
   try {
@@ -529,11 +680,6 @@ app.post('/api/verify', upload.single('image'), async (req, res) => {
     }
 
     const genAI = new GoogleGenerativeAI(apiKey);
-    // Usamos gemini-2.5-flash ya que es rápido, preciso y multimodal
-    const model = genAI.getGenerativeModel({ 
-      model: 'gemini-2.5-flash',
-      generationConfig: { responseMimeType: "application/json" }
-    });
 
     // Construir partes del prompt
     const systemPrompt = `Actúa como un profesor universitario de Física y Matemática altamente calificado y sumamente directo. 
@@ -568,19 +714,11 @@ Debes responder estrictamente con un objeto JSON con la siguiente estructura exa
       promptParts.push("Analiza minuciosamente la imagen adjunta que contiene la resolución manuscrita del estudiante.");
     }
 
-    const result = await model.generateContent(promptParts);
+    const result = await generateContentWithRetry(genAI, promptParts, 'gemini-3.5-flash');
     const responseText = result.response.text();
     
-    // Parsear el JSON retornado
-    let jsonResult;
-    try {
-      jsonResult = JSON.parse(responseText);
-    } catch (e) {
-      // fallback si falló el parseo estricto del json
-      console.log("Error parseando respuesta de IA, re-intentando limpiar:", responseText);
-      const cleanJson = responseText.replace(/```json|```/g, '').trim();
-      jsonResult = JSON.parse(cleanJson);
-    }
+    // Parsear el JSON retornado con sanitizador de escape LaTeX integrado
+    const jsonResult = safeParseJson(responseText);
 
     res.json(jsonResult);
 
@@ -610,10 +748,6 @@ app.post('/api/explain', async (req, res) => {
     }
 
     const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({ 
-      model: 'gemini-2.5-flash',
-      generationConfig: { responseMimeType: "application/json" }
-    });
 
     const systemPrompt = `Actúa como un mentor académico directo de Física y Matemática.
 Un estudiante necesita una explicación teórica compacta para entender este ejercicio.
@@ -637,16 +771,11 @@ Responde estrictamente con un objeto JSON con esta estructura exacta:
       `Enunciado del Ejercicio (LaTeX): ${exerciseContent}`
     ];
 
-    const result = await model.generateContent(prompt);
+    const result = await generateContentWithRetry(genAI, prompt, 'gemini-3.5-flash');
     const responseText = result.response.text();
     
-    let jsonResult;
-    try {
-      jsonResult = JSON.parse(responseText);
-    } catch (e) {
-      const cleanJson = responseText.replace(/```json|```/g, '').trim();
-      jsonResult = JSON.parse(cleanJson);
-    }
+    // Parsear el JSON retornado con sanitizador de escape LaTeX integrado
+    const jsonResult = safeParseJson(responseText);
 
     res.json(jsonResult);
 

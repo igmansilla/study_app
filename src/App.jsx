@@ -16,6 +16,7 @@ import {
   Settings, 
   BarChart2, 
   FileText, 
+  ChevronLeft,
   ChevronRight, 
   ChevronDown, 
   CheckCircle, 
@@ -166,6 +167,7 @@ export default function App() {
   // Menús desplegables del sidebar
   const [collapsedBooks, setCollapsedBooks] = useState({});
   const [collapsedChapters, setCollapsedChapters] = useState({});
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   // Temporizador de estudio diario
   const [timerActive, setTimerActive] = useState(false);
@@ -305,6 +307,75 @@ export default function App() {
     
     // Cambiar a pestaña del explorador
     setActiveTab('explorer');
+
+    // Cerrar sidebar en dispositivos móviles
+    setMobileSidebarOpen(false);
+  };
+
+  // Navegar al siguiente ejercicio de forma automática en la base de datos
+  const handleNextExercise = () => {
+    if (!selectedExercise || !exercisesDB) return;
+
+    const flatExercises = [];
+    Object.entries(exercisesDB).forEach(([bookKey, book]) => {
+      if (!book.chapters) return;
+      Object.entries(book.chapters).forEach(([capKey, chapter]) => {
+        if (!chapter.sections) return;
+        Object.entries(chapter.sections).forEach(([secKey, section]) => {
+          if (!section.exercises) return;
+          section.exercises.forEach(exercise => {
+            flatExercises.push({
+              exercise,
+              bookKey,
+              capKey,
+              secKey
+            });
+          });
+        });
+      });
+    });
+
+    const currentIndex = flatExercises.findIndex(item => item.exercise.id === selectedExercise.id);
+    
+    if (currentIndex !== -1 && currentIndex < flatExercises.length - 1) {
+      const nextItem = flatExercises[currentIndex + 1];
+      handleSelectExercise(nextItem.exercise, nextItem.bookKey, nextItem.capKey, nextItem.secKey);
+    } else {
+      alert("¡Has llegado al final de todos los ejercicios disponibles!");
+    }
+  };
+
+  // Navegar al ejercicio anterior de forma automática en la base de datos
+  const handlePrevExercise = () => {
+    if (!selectedExercise || !exercisesDB) return;
+
+    const flatExercises = [];
+    Object.entries(exercisesDB).forEach(([bookKey, book]) => {
+      if (!book.chapters) return;
+      Object.entries(book.chapters).forEach(([capKey, chapter]) => {
+        if (!chapter.sections) return;
+        Object.entries(chapter.sections).forEach(([secKey, section]) => {
+          if (!section.exercises) return;
+          section.exercises.forEach(exercise => {
+            flatExercises.push({
+              exercise,
+              bookKey,
+              capKey,
+              secKey
+            });
+          });
+        });
+      });
+    });
+
+    const currentIndex = flatExercises.findIndex(item => item.exercise.id === selectedExercise.id);
+    
+    if (currentIndex > 0) {
+      const prevItem = flatExercises[currentIndex - 1];
+      handleSelectExercise(prevItem.exercise, prevItem.bookKey, prevItem.capKey, prevItem.secKey);
+    } else {
+      alert("¡Estás en el primer ejercicio de la base de datos!");
+    }
   };
 
   // Manejo de carga de imagen
@@ -530,9 +601,14 @@ export default function App() {
   const timerGoalPercent = Math.min(100, Math.round(((timerSeconds / 60) / dailyGoalMinutes) * 100));
 
   return (
-    <div className="layout-container">
+    <div className={`layout-container ${mobileSidebarOpen ? 'sidebar-open' : ''}`}>
+      {/* Backdrop overlay para móviles */}
+      {mobileSidebarOpen && (
+        <div className="sidebar-backdrop" onClick={() => setMobileSidebarOpen(false)} />
+      )}
+
       {/* 1. SIDEBAR EXPLORADOR DE ARCHIVOS LATEX */}
-      <aside className="sidebar">
+      <aside className={`sidebar ${mobileSidebarOpen ? 'open' : ''}`}>
         <div className="sidebar-header flex items-center justify-between">
           <div className="sidebar-title flex items-center gap-2">
             <BookOpen size={15} />
@@ -640,12 +716,23 @@ export default function App() {
       <main className="main-content">
         {/* CABECERA Y NAVEGACIÓN */}
         <header className="header-nav">
-          <div className="flex items-center gap-3">
-            <span className="font-mono font-bold text-sm tracking-wider">STUDY.CORE</span>
+          <div className="flex items-center gap-2">
+            {/* Botón de biblioteca visible solo en mobile */}
+            <button 
+              onClick={() => setMobileSidebarOpen(!mobileSidebarOpen)} 
+              className="mobile-sidebar-toggle btn"
+              title="Abrir biblioteca"
+            >
+              <BookOpen size={14} />
+              <span className="mobile-toggle-text">Libros</span>
+            </button>
+            
+            <span className="font-mono font-bold text-sm tracking-wider logo-text">STUDY.CORE</span>
+            
             {streak > 0 && (
-              <span className="badge badge-correct text-xs flex items-center gap-1 font-semibold">
+              <span className="badge badge-correct text-xs flex items-center gap-1 font-semibold racha-badge">
                 <Flame size={12} fill="currentColor" />
-                <span>{streak} DÍAS DE RACHA</span>
+                <span className="racha-text">{streak} DÍAS</span>
               </span>
             )}
           </div>
@@ -678,12 +765,12 @@ export default function App() {
           </nav>
 
           {/* Cronómetro Rápido */}
-          <div className="flex items-center gap-3 bg-var(--bg-primary) border border-var(--border-color) px-3 py-1 font-mono text-xs text-var(--text-secondary)">
+          <div className="flex items-center gap-2 bg-var(--bg-primary) border border-var(--border-color) px-2 py-1 font-mono text-xs text-var(--text-secondary) timer-quick">
             <Clock size={12} className={timerActive ? 'text-emerald-500' : ''} />
-            <span>SESIÓN: {formatTime(timerSeconds)}</span>
+            <span className="timer-quick-text">SESIÓN: {formatTime(timerSeconds)}</span>
             <button 
               onClick={() => setTimerActive(!timerActive)}
-              className="p-0 border-none bg-transparent cursor-pointer text-var(--text-primary) hover:text-emerald-400"
+              className="p-0 border-none bg-transparent cursor-pointer text-var(--text-primary) hover:text-emerald-400 flex items-center"
             >
               {timerActive ? <Pause size={10} fill="currentColor" /> : <Play size={10} fill="currentColor" />}
             </button>
@@ -810,13 +897,42 @@ export default function App() {
               </div>
             ) : (
               <>
+                {/* Unified Workspace Toolbar */}
+                <div className="workspace-navbar">
+                  <div className="workspace-breadcrumb">
+                    <BookOpen size={13} />
+                    <span>{exercisesDB[selectedExerciseBook]?.title}</span>
+                    <span style={{ color: 'var(--text-muted)' }}>/</span>
+                    <span>{exercisesDB[selectedExerciseBook]?.chapters[selectedExerciseChapter]?.title}</span>
+                  </div>
+                  
+                  <div className="workspace-navigation-buttons">
+                    <button 
+                      onClick={handlePrevExercise} 
+                      className="nav-arrow-btn"
+                      title="Ejercicio anterior"
+                    >
+                      <ChevronLeft size={15} />
+                    </button>
+                    
+                    <span className="nav-page-indicator">
+                      {selectedExercise.name}
+                    </span>
+                    
+                    <button 
+                      onClick={handleNextExercise} 
+                      className="nav-arrow-btn"
+                      title="Siguiente ejercicio"
+                    >
+                      <ChevronRight size={15} />
+                    </button>
+                  </div>
+                </div>
+
                 {/* Caja del Enunciado del Ejercicio */}
                 <div className="exercise-box">
                   <div className="exercise-header">
                     <div>
-                      <div className="text-xs font-mono text-var(--text-secondary) uppercase tracking-wider mb-1">
-                        {exercisesDB[selectedExerciseBook]?.title} • {exercisesDB[selectedExerciseBook]?.chapters[selectedExerciseChapter]?.title}
-                      </div>
                       <h2 className="font-mono text-lg font-semibold">{selectedExercise.name}</h2>
                     </div>
                     <span className={`badge badge-${getExerciseStatus(selectedExercise.id)}`}>
@@ -828,8 +944,9 @@ export default function App() {
                   </div>
                   
                   {/* Ruta técnica del archivo */}
-                  <div className="text-xs font-mono text-var(--text-muted) mt-6 border-t border-var(--border-color) pt-3">
-                    Archivo origen: {selectedExercise.filePath}
+                  <div className="exercise-filepath text-xs font-mono text-var(--text-muted) mt-6 border-t border-var(--border-color) pt-3">
+                    <span className="font-semibold block mb-1">Archivo origen:</span>
+                    <span className="filepath-text">{selectedExercise.filePath}</span>
                   </div>
                 </div>
 
@@ -896,7 +1013,7 @@ export default function App() {
                       disabled={loadingVerify || loadingExplain}
                       className="btn btn-primary"
                     >
-                      <CheckCircle size={14} />
+                      <Play size={14} />
                       <span>{loadingVerify ? 'Verificando...' : 'Verificar con IA'}</span>
                     </button>
                   </div>
@@ -958,43 +1075,67 @@ export default function App() {
 
                 {/* Resultado de la Verificación de la IA */}
                 {verificationResult && (
-                  <div className="correction-card">
-                    <div className="correction-header">
-                      <div>
-                        <span className="stat-title">Evaluación Académica</span>
-                        <div className="flex items-center gap-3 mt-1">
-                          <span className={`badge badge-${verificationResult.status}`}>
-                            {verificationResult.status}
-                          </span>
+                  <div 
+                    className="history-modal-overlay"
+                    onClick={() => setVerificationResult(null)}
+                  >
+                    <div 
+                      className="history-modal-content correction-card border border-var(--accent-indigo)"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex justify-between items-center border-b border-var(--border-color) pb-3 mb-2">
+                        <div>
+                          <h3 className="font-mono text-sm font-semibold">Evaluación Académica de IA</h3>
+                          <span className="text-xs text-var(--text-muted) font-mono">Ejercicio: {selectedExercise?.name}</span>
                         </div>
+                        <button 
+                          onClick={() => setVerificationResult(null)}
+                          className="btn btn-danger"
+                          style={{ padding: '4px 8px' }}
+                        >
+                          Cerrar Evaluación
+                        </button>
                       </div>
-                      <div className={`correction-score ${verificationResult.status}`}>
-                        {verificationResult.score}/100
-                      </div>
-                    </div>
 
-                    <div className="correction-section">
-                      <div className="correction-section-title">Comentarios del Profesor IA</div>
-                      <div className="correction-section-content bg-var(--bg-primary) p-4 border border-var(--border-color)">
-                        {renderLatexText(verificationResult.feedback)}
-                      </div>
-                    </div>
-
-                    <div className="correction-section">
-                      <div className="correction-section-title">Corrección Detallada Paso a Paso</div>
-                      <div className="correction-section-content">
-                        {renderLatexText(verificationResult.stepByStepCorrection)}
-                      </div>
-                    </div>
-
-                    {verificationResult.theoreticalConcepts && (
-                      <div className="correction-section">
-                        <div className="correction-section-title">Refuerzo Teórico</div>
-                        <div className="correction-section-content text-var(--text-secondary) border-l-2 border-var(--border-color) pl-3 italic">
-                          {renderLatexText(verificationResult.theoreticalConcepts)}
+                      <div className="history-modal-body">
+                        <div className="correction-header mt-2">
+                          <div>
+                            <span className="stat-title">Resultado</span>
+                            <div className="flex items-center gap-3 mt-1">
+                              <span className={`badge badge-${verificationResult.status}`}>
+                                {verificationResult.status}
+                              </span>
+                            </div>
+                          </div>
+                          <div className={`correction-score ${verificationResult.status}`}>
+                            {verificationResult.score}/100
+                          </div>
                         </div>
+
+                        <div className="correction-section">
+                          <div className="correction-section-title">Comentarios del Profesor IA</div>
+                          <div className="correction-section-content bg-var(--bg-primary) p-4 border border-var(--border-color)">
+                            {renderLatexText(verificationResult.feedback)}
+                          </div>
+                        </div>
+
+                        <div className="correction-section">
+                          <div className="correction-section-title">Corrección Detallada Paso a Paso</div>
+                          <div className="correction-section-content">
+                            {renderLatexText(verificationResult.stepByStepCorrection)}
+                          </div>
+                        </div>
+
+                        {verificationResult.theoreticalConcepts && (
+                          <div className="correction-section">
+                            <div className="correction-section-title">Refuerzo Teórico</div>
+                            <div className="correction-section-content text-var(--text-secondary) border-l-2 border-var(--border-color) pl-3 italic">
+                              {renderLatexText(verificationResult.theoreticalConcepts)}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    )}
+                    </div>
                   </div>
                 )}
               </>
@@ -1059,71 +1200,81 @@ export default function App() {
 
                 {/* Modal / Detalle de Historial Seleccionado */}
                 {selectedHistoryDetail && (
-                  <div className="correction-card border border-var(--accent-indigo)">
-                    <div className="flex justify-between items-center border-b border-var(--border-color) pb-3 mb-4">
-                      <div>
-                        <h3 className="font-mono text-sm font-semibold">{selectedHistoryDetail.bookTitle} — {selectedHistoryDetail.exerciseName}</h3>
-                        <span className="text-xs text-var(--text-muted) font-mono">Resuelto el {selectedHistoryDetail.date.replace('T', ' ').substring(0, 19)}</span>
-                      </div>
-                      <button 
-                        onClick={() => setSelectedHistoryDetail(null)}
-                        className="btn btn-danger"
-                        style={{ padding: '4px 8px' }}
-                      >
-                        Cerrar Detalles
-                      </button>
-                    </div>
-
-                    <div className="correction-section">
-                      <div className="correction-section-title">Enunciado</div>
-                      <div className="correction-section-content bg-var(--bg-primary) p-4 border border-var(--border-color)">
-                        {renderLatexText(selectedHistoryDetail.content)}
-                      </div>
-                    </div>
-
-                    <div className="correction-section">
-                      <div className="correction-section-title">Tu Respuesta Enviada</div>
-                      <div className="correction-section-content font-mono bg-var(--bg-primary) p-4 border border-var(--border-color) whitespace-pre-wrap">
-                        {selectedHistoryDetail.userResolution ? renderLatexText(selectedHistoryDetail.userResolution) : '(Solo imagen adjunta)'}
-                      </div>
-                    </div>
-
-                    <div className="correction-header mt-8">
-                      <div>
-                        <span className="stat-title">Corrección Almacenada</span>
-                        <div className="flex items-center gap-3 mt-1">
-                          <span className={`badge badge-${selectedHistoryDetail.status}`}>
-                            {selectedHistoryDetail.status}
-                          </span>
+                  <div 
+                    className="history-modal-overlay"
+                    onClick={() => setSelectedHistoryDetail(null)}
+                  >
+                    <div 
+                      className="history-modal-content correction-card border border-var(--accent-indigo)"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex justify-between items-center border-b border-var(--border-color) pb-3 mb-2">
+                        <div>
+                          <h3 className="font-mono text-sm font-semibold">{selectedHistoryDetail.bookTitle} — {selectedHistoryDetail.exerciseName}</h3>
+                          <span className="text-xs text-var(--text-muted) font-mono">Resuelto el {selectedHistoryDetail.date.replace('T', ' ').substring(0, 19)}</span>
                         </div>
+                        <button 
+                          onClick={() => setSelectedHistoryDetail(null)}
+                          className="btn btn-danger"
+                          style={{ padding: '4px 8px' }}
+                        >
+                          Cerrar Detalles
+                        </button>
                       </div>
-                      <div className={`correction-score ${selectedHistoryDetail.status}`}>
-                        {selectedHistoryDetail.score}/100
-                      </div>
-                    </div>
 
-                    <div className="correction-section">
-                      <div className="correction-section-title">Retroalimentación</div>
-                      <div className="correction-section-content bg-var(--bg-primary) p-4 border border-var(--border-color)">
-                        {renderLatexText(selectedHistoryDetail.feedback)}
-                      </div>
-                    </div>
-
-                    <div className="correction-section">
-                      <div className="correction-section-title">Explicación Paso a Paso</div>
-                      <div className="correction-section-content">
-                        {renderLatexText(selectedHistoryDetail.stepByStepCorrection)}
-                      </div>
-                    </div>
-
-                    {selectedHistoryDetail.theoreticalConcepts && (
-                      <div className="correction-section">
-                        <div className="correction-section-title">Conceptos Teóricos</div>
-                        <div className="correction-section-content text-var(--text-secondary) border-l-2 border-var(--border-color) pl-3 italic">
-                          {renderLatexText(selectedHistoryDetail.theoreticalConcepts)}
+                      <div className="history-modal-body">
+                        <div className="correction-section">
+                          <div className="correction-section-title">Enunciado</div>
+                          <div className="correction-section-content bg-var(--bg-primary) p-4 border border-var(--border-color)">
+                            {renderLatexText(selectedHistoryDetail.content)}
+                          </div>
                         </div>
+
+                        <div className="correction-section">
+                          <div className="correction-section-title">Tu Respuesta Enviada</div>
+                          <div className="correction-section-content font-mono bg-var(--bg-primary) p-4 border border-var(--border-color) whitespace-pre-wrap">
+                            {selectedHistoryDetail.userResolution ? renderLatexText(selectedHistoryDetail.userResolution) : '(Solo imagen adjunta)'}
+                          </div>
+                        </div>
+
+                        <div className="correction-header mt-8">
+                          <div>
+                            <span className="stat-title">Corrección Almacenada</span>
+                            <div className="flex items-center gap-3 mt-1">
+                              <span className={`badge badge-${selectedHistoryDetail.status}`}>
+                                {selectedHistoryDetail.status}
+                              </span>
+                            </div>
+                          </div>
+                          <div className={`correction-score ${selectedHistoryDetail.status}`}>
+                            {selectedHistoryDetail.score}/100
+                          </div>
+                        </div>
+
+                        <div className="correction-section">
+                          <div className="correction-section-title">Retroalimentación</div>
+                          <div className="correction-section-content bg-var(--bg-primary) p-4 border border-var(--border-color)">
+                            {renderLatexText(selectedHistoryDetail.feedback)}
+                          </div>
+                        </div>
+
+                        <div className="correction-section">
+                          <div className="correction-section-title">Explicación Paso a Paso</div>
+                          <div className="correction-section-content">
+                            {renderLatexText(selectedHistoryDetail.stepByStepCorrection)}
+                          </div>
+                        </div>
+
+                        {selectedHistoryDetail.theoreticalConcepts && (
+                          <div className="correction-section">
+                            <div className="correction-section-title">Conceptos Teóricos</div>
+                            <div className="correction-section-content text-var(--text-secondary) border-l-2 border-var(--border-color) pl-3 italic">
+                              {renderLatexText(selectedHistoryDetail.theoreticalConcepts)}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    )}
+                    </div>
                   </div>
                 )}
               </div>
