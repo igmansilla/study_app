@@ -62,6 +62,7 @@ if (!fs.existsSync(HISTORY_FILE)) {
   fs.writeFileSync(HISTORY_FILE, JSON.stringify({
     dailyGoalMinutes: 60,
     geminiApiKey: '',
+    autoTimeTracking: true,
     history: []
   }, null, 2), 'utf-8');
 }
@@ -478,17 +479,18 @@ app.get('/api/history', (req, res) => {
   }
 });
 
-// 3. Guardar Cambios de Historial (Metas, API Key)
+// 3. Guardar Cambios de Historial (Metas, API Key, Medición Automática)
 app.post('/api/history/settings', (req, res) => {
   try {
-    const { dailyGoalMinutes, geminiApiKey } = req.body;
+    const { dailyGoalMinutes, geminiApiKey, autoTimeTracking } = req.body;
     const data = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf-8'));
 
     if (dailyGoalMinutes !== undefined) data.dailyGoalMinutes = parseInt(dailyGoalMinutes);
     if (geminiApiKey !== undefined) data.geminiApiKey = geminiApiKey;
+    if (autoTimeTracking !== undefined) data.autoTimeTracking = !!autoTimeTracking;
 
     fs.writeFileSync(HISTORY_FILE, JSON.stringify(data, null, 2), 'utf-8');
-    res.json({ success: true, dailyGoalMinutes: data.dailyGoalMinutes });
+    res.json({ success: true, dailyGoalMinutes: data.dailyGoalMinutes, autoTimeTracking: data.autoTimeTracking });
   } catch (error) {
     res.status(500).json({ error: 'Error al guardar configuración' });
   }

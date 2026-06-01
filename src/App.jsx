@@ -174,11 +174,18 @@ export default function App() {
   const [timerSeconds, setTimerSeconds] = useState(0);
   const timerIntervalRef = useRef(null);
 
+  // Medición automática de tiempo de interacción
+  const [autoTimeTracking, setAutoTimeTracking] = useState(true);
+  const [isActiveNow, setIsActiveNow] = useState(true);
+  const lastActiveTimeRef = useRef(0);
+  const [sessionSuspended, setSessionSuspended] = useState(false);
+
   // Historial seleccionado en tabla para vista de detalles
   const [selectedHistoryDetail, setSelectedHistoryDetail] = useState(null);
 
   // Cargar datos al montar
   useEffect(() => {
+    lastActiveTimeRef.current = Date.now();
     fetchExercises();
     fetchHistory();
     initStudyTimer();
@@ -210,21 +217,54 @@ export default function App() {
     localStorage.setItem('study_timer_seconds', timerSeconds.toString());
   }, [timerSeconds]);
 
-  // Manejar intervalo de tiempo
+  // Registrar interacción del usuario para autotimer
   useEffect(() => {
-    if (timerActive) {
-      timerIntervalRef.current = setInterval(() => {
-        setTimerSeconds(prev => prev + 1);
-      }, 1000);
-    } else {
-      if (timerIntervalRef.current) {
-        clearInterval(timerIntervalRef.current);
+    if (!autoTimeTracking) return;
+
+    const recordActivity = () => {
+      lastActiveTimeRef.current = Date.now();
+      setIsActiveNow(true);
+    };
+
+    const events = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'];
+
+    events.forEach(event => {
+      window.addEventListener(event, recordActivity);
+    });
+
+    return () => {
+      events.forEach(event => {
+        window.removeEventListener(event, recordActivity);
+      });
+    };
+  }, [autoTimeTracking]);
+
+  // Manejar intervalo de tiempo (soporta medición manual y automática)
+  useEffect(() => {
+    timerIntervalRef.current = setInterval(() => {
+      const now = Date.now();
+      // El usuario está activo si interactuó en los últimos 2 minutos (120000 ms)
+      const userIsActive = now - lastActiveTimeRef.current < 120000;
+      
+      if (autoTimeTracking) {
+        setIsActiveNow(userIsActive);
+      } else {
+        setIsActiveNow(false);
       }
-    }
+
+      // El cronómetro avanza si no está suspendido y:
+      // - la sesión manual está activa,
+      // - o si la medición automática está activa y el usuario está activo.
+      const isRunning = !sessionSuspended && (timerActive || (autoTimeTracking && userIsActive));
+      if (isRunning) {
+        setTimerSeconds(prev => prev + 1);
+      }
+    }, 1000);
+
     return () => {
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
     };
-  }, [timerActive]);
+  }, [timerActive, autoTimeTracking, sessionSuspended]);
 
   const fetchExercises = async () => {
     try {
@@ -252,6 +292,7 @@ export default function App() {
       setHistoryData(data);
       setUserApiKey(data.geminiApiKey || '');
       setDailyGoalMinutes(data.dailyGoalMinutes || 60);
+      setAutoTimeTracking(data.autoTimeTracking !== undefined ? data.autoTimeTracking : true);
     } catch (err) {
       console.error(err);
     }
@@ -266,15 +307,17 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           dailyGoalMinutes: dailyGoalMinutes,
-          geminiApiKey: userApiKey
+          geminiApiKey: userApiKey,
+          autoTimeTracking: autoTimeTracking
         })
       });
       if (!res.ok) throw new Error('Error al guardar configuración');
-      const data = await res.json();
+      await res.json();
       setHistoryData(prev => ({
         ...prev,
         dailyGoalMinutes: parseInt(dailyGoalMinutes),
-        geminiApiKey: userApiKey
+        geminiApiKey: userApiKey,
+        autoTimeTracking: autoTimeTracking
       }));
       alert('Configuración guardada correctamente.');
     } catch (err) {
@@ -766,13 +809,44 @@ export default function App() {
 
           {/* Cronómetro Rápido */}
           <div className="flex items-center gap-2 bg-var(--bg-primary) border border-var(--border-color) px-2 py-1 font-mono text-xs text-var(--text-secondary) timer-quick">
-            <Clock size={12} className={timerActive ? 'text-emerald-500' : ''} />
+            <Clock 
+              size={12} 
+              className={!sessionSuspended && (timerActive || (autoTimeTracking && isActiveNow)) ? 'text-emerald-500 animate-pulse' : 'text-var(--text-secondary)'} 
+            />
             <span className="timer-quick-text">SESIÓN: {formatTime(timerSeconds)}</span>
+            {sessionSuspended && (
+              <span className="text-[9px] px-1 bg-zinc-800 text-zinc-400 border border-zinc-700 rounded font-semibold tracking-wider uppercase">Pausado</span>
+            )}
+            {!sessionSuspended && timerActive && (
+              <span className="text-[9px] px-1 bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 rounded font-semibold tracking-wider uppercase">Manual</span>
+            )}
+            {!sessionSuspended && !timerActive && autoTimeTracking && isActiveNow && (
+              <span className="text-[9px] px-1 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded font-semibold tracking-wider uppercase animate-pulse">Auto-Activo</span>
+            )}
+            {!sessionSuspended && !timerActive && autoTimeTracking && !isActiveNow && (
+              <span className="text-[9px] px-1 bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded font-semibold tracking-wider uppercase">Auto-Inactivo</span>
+            )}
             <button 
-              onClick={() => setTimerActive(!timerActive)}
-              className="p-0 border-none bg-transparent cursor-pointer text-var(--text-primary) hover:text-emerald-400 flex items-center"
+              onClick={() => {
+                const isCurrentlyRunning = !sessionSuspended && (timerActive || (autoTimeTracking && isActiveNow));
+                if (isCurrentlyRunning) {
+                  setSessionSuspended(true);
+                  setTimerActive(false);
+                } else {
+                  setSessionSuspended(false);
+                  if (!autoTimeTracking) {
+                    setTimerActive(true);
+                  }
+                }
+              }}
+              title={!sessionSuspended && (timerActive || (autoTimeTracking && isActiveNow)) ? "Pausar sesión" : "Iniciar sesión"}
+              className="p-0 border-none bg-transparent cursor-pointer text-var(--text-primary) hover:text-emerald-400 flex items-center ml-1"
             >
-              {timerActive ? <Pause size={10} fill="currentColor" /> : <Play size={10} fill="currentColor" />}
+              {!sessionSuspended && (timerActive || (autoTimeTracking && isActiveNow)) ? (
+                <Pause size={10} fill="currentColor" />
+              ) : (
+                <Play size={10} fill="currentColor" />
+              )}
             </button>
           </div>
         </header>
@@ -831,13 +905,37 @@ export default function App() {
                   </text>
                 </svg>
               </div>
+
+              {autoTimeTracking && (
+                <div className="flex items-center gap-2 mt-4 text-xs font-mono">
+                  <span className="relative flex h-2 w-2">
+                    <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${!sessionSuspended && isActiveNow ? 'bg-emerald-400' : 'bg-amber-400'}`}></span>
+                    <span className={`relative inline-flex rounded-full h-2 w-2 ${!sessionSuspended && isActiveNow ? 'bg-emerald-500' : 'bg-amber-500'}`}></span>
+                  </span>
+                  <span className={!sessionSuspended && isActiveNow ? 'text-emerald-400' : 'text-amber-400'}>
+                    {sessionSuspended 
+                      ? 'Medición Automática: Suspendida (Pausada)' 
+                      : (isActiveNow ? 'Medición Automática: Activo' : 'Medición Automática: Inactivo (esperando interacción)')}
+                  </span>
+                </div>
+              )}
+
               <div className="flex gap-4 mt-6">
                 <button 
-                  onClick={() => setTimerActive(!timerActive)}
+                  onClick={() => {
+                    if (timerActive) {
+                      setTimerActive(false);
+                      setSessionSuspended(true);
+                    } else {
+                      setTimerActive(true);
+                      setSessionSuspended(false);
+                    }
+                  }}
                   className={`btn ${timerActive ? 'btn-danger' : 'btn-primary'}`}
+                  title="Permite iniciar una sesión de estudio continua (por ejemplo, si estudias desde papel)"
                 >
                   {timerActive ? <Pause size={14} /> : <Play size={14} />}
-                  <span>{timerActive ? 'Pausar Sesión' : 'Iniciar Sesión'}</span>
+                  <span>{timerActive ? 'Pausar Sesión Manual' : 'Iniciar Sesión Manual'}</span>
                 </button>
                 <button 
                   onClick={() => {
@@ -848,8 +946,9 @@ export default function App() {
                   Reiniciar
                 </button>
               </div>
-              <span className="text-xs text-var(--text-secondary) mt-4 font-mono">
-                Has alcanzado el {timerGoalPercent}% de tu objetivo diario.
+              <span className="text-xs text-var(--text-secondary) mt-4 font-mono text-center max-w-xs">
+                Has alcanzado el {timerGoalPercent}% de tu objetivo diario. 
+                {autoTimeTracking && " El tiempo se registra de forma inteligente mientras interactúas con la plataforma."}
               </span>
             </div>
 
@@ -1310,6 +1409,25 @@ export default function App() {
                   <p className="mt-2 text-var(--text-muted) italic">
                     Nota: La clave se almacena localmente de forma 100% segura y solo se envía al servidor Express local para autenticar tus peticiones con Google.
                   </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <label className="stat-title text-xs flex items-center gap-2">
+                  <span>Medición Automática de Interacción</span>
+                </label>
+                <div className="flex items-start gap-3 bg-var(--bg-primary) p-4 border border-var(--border-color)">
+                  <input
+                    type="checkbox"
+                    id="autoTimeTracking"
+                    checked={autoTimeTracking}
+                    onChange={(e) => setAutoTimeTracking(e.target.checked)}
+                    className="cursor-pointer mt-0.5"
+                    style={{ width: '16px', height: '16px', accentColor: '#5850ec' }}
+                  />
+                  <label htmlFor="autoTimeTracking" className="text-xs text-var(--text-secondary) leading-relaxed cursor-pointer select-none">
+                    <strong>Activar medición inteligente:</strong> Registra automáticamente tu tiempo de estudio mientras estés interactuando con la plataforma (resolviendo ejercicios, escribiendo respuestas o leyendo explicaciones). Si dejas de interactuar por más de 2 minutos, el cronómetro se detiene de forma automática para evitar registrar tiempo inactivo.
+                  </label>
                 </div>
               </div>
 
