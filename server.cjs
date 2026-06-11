@@ -63,7 +63,8 @@ if (!fs.existsSync(HISTORY_FILE)) {
     dailyGoalMinutes: 60,
     geminiApiKey: '',
     autoTimeTracking: true,
-    history: []
+    history: [],
+    manualCompletions: []
   }, null, 2), 'utf-8');
 }
 
@@ -80,11 +81,18 @@ function cleanLatexContent(content) {
   // Quitar comandos de espaciado como \vspace{...} o \vspace*{...}
   clean = clean.replace(/\\vspace\*?\{[^\}]*\}/g, '');
   
-  // Quitar \newpage
+  // Quitar \newpage y \pagebreak
   clean = clean.replace(/\\newpage/g, '');
+  clean = clean.replace(/\\pagebreak/g, '');
+
+  // Quitar secciones y subsecciones de los enunciados de los ejercicios
+  clean = clean.replace(/\\section\*?\{[^\}]*\}/g, '');
+  clean = clean.replace(/\\subsection\*?\{[^\}]*\}/g, '');
+  clean = clean.replace(/\\addcontentsline\{[^\}]*\}\{[^\}]*\}\{[^\}]*\}/g, '');
   
   return clean.trim();
 }
+
 
 // Formatear nombres de carpetas a títulos legibles
 function humanizeName(name) {
@@ -365,6 +373,56 @@ function parseItemsFromText(text, sectionScopeKey, filePath) {
   return exercises;
 }
 
+// Parsea ejercicios específicos del libro de química
+function parseQuimicaExercises(text, sectionScopeKey, filePath) {
+  const parts = text.split(/\\textbf\s*\{\s*(\d+)\s*\.\s*\}/);
+  
+  if (parts.length < 3) {
+    // Fallback al parser basado en ítems original si no se encuentran números en negrita
+    return parseItemsFromText(text, sectionScopeKey, filePath);
+  }
+  
+  const exercises = [];
+  let currentSubsection = null;
+  let runningIndex = 1;
+  
+  // parts[0] contiene el texto antes del primer ejercicio
+  const initialSubMatch = parts[0].match(/\\subsection\*?\{([^\}]+)\}/);
+  if (initialSubMatch) {
+    currentSubsection = initialSubMatch[1].trim();
+  }
+  
+  for (let i = 1; i < parts.length; i += 2) {
+    const exerciseNumStr = parts[i];
+    const exerciseContentRaw = parts[i + 1] || '';
+    
+    const cleanContent = cleanLatexContent(exerciseContentRaw);
+    
+    let exerciseName = `Ejercicio ${exerciseNumStr}`;
+    if (currentSubsection) {
+      exerciseName = `${currentSubsection} - Ejercicio ${exerciseNumStr}`;
+    }
+    
+    if (cleanContent) {
+      exercises.push({
+        id: `${sectionScopeKey}__ej_${runningIndex}`,
+        name: exerciseName,
+        content: cleanContent,
+        filePath: filePath
+      });
+      runningIndex++;
+    }
+    
+    const subMatch = exerciseContentRaw.match(/\\subsection\*?\{([^\}]+)\}/);
+    if (subMatch) {
+      currentSubsection = subMatch[1].trim();
+    }
+  }
+  
+  return exercises;
+}
+
+
 // Escanear y parsear el libro de Química General
 function scanQuimica(basePath) {
   const chapters = {};
@@ -407,8 +465,8 @@ function scanQuimica(basePath) {
             sectionTitle = sectionTitleMatch[1].trim();
           }
 
-          // Parsear los ejercicios usando la función robusta
-          const exercises = parseItemsFromText(sectionContent, `quimica_general__capitulo_${i}__sec_${secIndex}`, inputFullPath);
+          // Parsear los ejercicios usando la función específica de química
+          const exercises = parseQuimicaExercises(sectionContent, `quimica_general__capitulo_${i}__sec_${secIndex}`, inputFullPath);
           
           if (exercises.length > 0) {
             const secKey = `sec_${secIndex}`;
@@ -509,6 +567,41 @@ app.post('/api/history/entry', (req, res) => {
     res.json({ success: true, historyCount: data.history.length });
   } catch (error) {
     res.status(500).json({ error: 'Error al añadir entrada de historial' });
+  }
+});
+
+// 4b. Marcar/desmarcar ejercicio como hecho a mano (fuera de la app)
+app.post('/api/history/manual-completion', (req, res) => {
+  try {
+    const { exerciseId, exerciseName, bookTitle, chapterTitle, note } = req.body;
+    if (!exerciseId) return res.status(400).json({ error: 'Falta exerciseId' });
+
+    const data = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf-8'));
+    if (!data.manualCompletions) data.manualCompletions = [];
+
+    const existingIdx = data.manualCompletions.findIndex(mc => mc.exerciseId === exerciseId);
+
+    if (existingIdx !== -1) {
+      // Toggle: desmarcar
+      data.manualCompletions.splice(existingIdx, 1);
+      fs.writeFileSync(HISTORY_FILE, JSON.stringify(data, null, 2), 'utf-8');
+      return res.json({ success: true, action: 'removed', manualCompletions: data.manualCompletions });
+    } else {
+      // Marcar como hecho a mano
+      data.manualCompletions.push({
+        exerciseId,
+        exerciseName: exerciseName || '',
+        bookTitle: bookTitle || '',
+        chapterTitle: chapterTitle || '',
+        note: note || '',
+        date: new Date().toISOString()
+      });
+      fs.writeFileSync(HISTORY_FILE, JSON.stringify(data, null, 2), 'utf-8');
+      return res.json({ success: true, action: 'added', manualCompletions: data.manualCompletions });
+    }
+  } catch (error) {
+    console.error('Error en manual-completion:', error);
+    res.status(500).json({ error: 'Error al actualizar completación manual' });
   }
 });
 
